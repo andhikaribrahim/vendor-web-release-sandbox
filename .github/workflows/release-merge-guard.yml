@@ -47,6 +47,7 @@ jobs:
               echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
               echo "- Reminder comment: already present, skipped (no duplicate)."
             } >> "$GITHUB_STEP_SUMMARY"
+            cat "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           body=$(printf '%s\n%s\n' "$marker" "**Release branch guard**: this PR targets \`$BASE_REF\`. Merge it with a **merge commit** (\"Create a merge commit\"), never squash or rebase.")
@@ -59,6 +60,7 @@ jobs:
             echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
             echo "- Reminder comment: posted ($url)."
           } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
 
       - name: Check merge commit on merged PR
         if: github.event.action == 'closed' && github.event.pull_request.merged == true
@@ -86,6 +88,7 @@ jobs:
               printf '%s\n' "$output"
               echo "$fence"
             } >> "$GITHUB_STEP_SUMMARY"
+            cat "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$rc" -ne 1 ]; then
@@ -101,6 +104,7 @@ jobs:
               printf '%s\n' "$output"
               echo "$fence"
             } >> "$GITHUB_STEP_SUMMARY"
+            cat "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           marker='<!-- release-merge-guard-failed -->'
@@ -126,6 +130,7 @@ jobs:
             printf '%s\n' "$output"
             echo "$fence"
           } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
           exit 1
 
       - name: Record closed-without-merge event
@@ -141,10 +146,4 @@ jobs:
             echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
             echo "- Result: skipped, nothing to check."
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Read back job summary
-        if: always()
-        run: |
-          if [ -f "$GITHUB_STEP_SUMMARY" ]; then
-            cat "$GITHUB_STEP_SUMMARY"
-          fi
+          cat "$GITHUB_STEP_SUMMARY"
