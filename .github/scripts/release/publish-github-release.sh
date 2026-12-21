@@ -9,7 +9,7 @@ usage() { echo "usage: publish-github-release.sh <head-ref>" >&2; exit 2; }
 
 summary() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"
+    printf '%s\n' "$*" | tee -a "$GITHUB_STEP_SUMMARY"
   else
     printf '%s\n' "$*"
   fi
