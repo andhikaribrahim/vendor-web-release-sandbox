@@ -38,12 +38,29 @@ case "${1:-}" in
       echo "gh: Internal Server Error (HTTP 500)" >&2
       exit 1
     fi
-    if [ -f "$FAKE_STATE_FILE" ]; then
-      echo "v-test"
-      exit 0
-    fi
-    echo "gh: Not Found (HTTP 404)" >&2
-    exit 1
+    case "${2:-}" in
+      */releases/latest)
+        if [ -f "$FAKE_STATE_FILE" ]; then
+          if [ "$FAKE_LATEST" = "true" ]; then cat "$FAKE_STATE_FILE"; else echo "v9.9.9"; fi
+          exit 0
+        fi
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
+        ;;
+      */releases/tags/*)
+        want="${2##*/tags/}"
+        if [ -f "$FAKE_STATE_FILE" ] && [ "$(cat "$FAKE_STATE_FILE")" = "$want" ]; then
+          echo "$want"
+          exit 0
+        fi
+        echo "gh: Not Found (HTTP 404)" >&2
+        exit 1
+        ;;
+      *)
+        echo "unexpected gh api call: $*" >&2
+        exit 1
+        ;;
+    esac
     ;;
   release)
     case "${2:-}" in
@@ -53,12 +70,12 @@ case "${1:-}" in
           exit 1
         fi
         if [ -n "$FAKE_CONCURRENT" ]; then
-          echo exists > "$FAKE_STATE_FILE"
+          echo "$3" > "$FAKE_STATE_FILE"
           echo "gh: Validation Failed (HTTP 422)" >&2
           exit 1
         fi
-        echo exists > "$FAKE_STATE_FILE"
-        echo "https://github.com/$FAKE_REPO/releases/tag/v-test"
+        echo "$3" > "$FAKE_STATE_FILE"
+        echo "https://github.com/$FAKE_REPO/releases/tag/$3"
         ;;
       view)
         if [ ! -f "$FAKE_STATE_FILE" ]; then
@@ -67,7 +84,7 @@ case "${1:-}" in
         fi
         tag="$3"
         cat <<JSON
-{"tagName":"$tag","name":"$tag","isLatest":$FAKE_LATEST,"isDraft":false,"isPrerelease":false,"targetCommitish":"production","publishedAt":"2026-12-21T00:00:00Z","url":"https://github.com/$FAKE_REPO/releases/tag/$tag","body":"## What's Changed\\n* test change"}
+{"tagName":"$tag","name":"$tag","isDraft":false,"isPrerelease":false,"targetCommitish":"production","publishedAt":"2026-12-21T00:00:00Z","url":"https://github.com/$FAKE_REPO/releases/tag/$tag","body":"## What's Changed\\n* test change"}
 JSON
         ;;
       *)
@@ -134,7 +151,7 @@ teardown
 # 3. Re-run when the release already exists: notice, no create, summary written.
 setup
 printf '{\n  "name": "x",\n  "version": "0.0.1"\n}\n' > "$TMP/repo/package.json"
-echo exists > "$FAKE_STATE_FILE"
+echo v0.0.1 > "$FAKE_STATE_FILE"
 run_script release-v0.0.1
 if [ "$RC" -eq 0 ] \
   && grep -qF '::notice::Release v0.0.1 already exists; skipping creation' <<<"$OUT" \
@@ -206,7 +223,7 @@ printf '{\n  "name": "x",\n  "version": "0.0.1"\n}\n' > "$TMP/repo/package.json"
 export FAKE_LATEST=false
 run_script release-v0.0.1
 if [ "$RC" -ne 0 ] \
-  && grep -qF 'is not the latest release' <<<"$ERR"; then
+  && grep -qF "latest release is 'v9.9.9', expected 'v0.0.1'" <<<"$ERR"; then
   ok "read-back showing a non-latest release fails the job"
 else
   not_ok "read-back showing a non-latest release fails the job" "rc=$RC err=$ERR sum=$SUM"
