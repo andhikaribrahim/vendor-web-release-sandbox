@@ -1,0 +1,143 @@
+name: Release merge guard
+
+on:
+  pull_request:
+    types: [opened, reopened, closed]
+    branches:
+      - 'release-*'
+
+permissions: {}
+
+concurrency:
+  group: release-merge-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Release merge guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout release guard scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/scripts/release
+          persist-credentials: false
+
+      - name: Remind to merge with a merge commit
+        if: github.event.action == 'opened' || github.event.action == 'reopened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          marker='<!-- release-merge-guard -->'
+          comments=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq '.[].body')
+          if printf '%s\n' "$comments" | grep -Fq "$marker"; then
+            echo "Reminder comment already exists on #$PR_NUMBER; skipping."
+            {
+              echo "### Release merge guard"
+              echo ""
+              echo "- Event: \`${{ github.event.action }}\`"
+              echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+              echo "- Reminder comment: already present, skipped (no duplicate)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body=$(printf '%s\n%s\n' "$marker" "**Release branch guard**: this PR targets \`$BASE_REF\`. Merge it with a **merge commit** (\"Create a merge commit\"), never squash or rebase.")
+          url=$(gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$body" --jq '.html_url')
+          echo "Posted reminder comment: $url"
+          {
+            echo "### Release merge guard"
+            echo ""
+            echo "- Event: \`${{ github.event.action }}\`"
+            echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+            echo "- Reminder comment: posted ($url)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check merge commit on merged PR
+        if: github.event.action == 'closed' && github.event.pull_request.merged == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          fence="\`\`\`"
+          rc=0
+          output=$(bash .github/scripts/release/check-merge-commit.sh "$PR_NUMBER" -R "$REPO") || rc=$?
+          printf '%s\n' "$output"
+          if [ "$rc" -eq 0 ]; then
+            echo "Merge commit check passed for #$PR_NUMBER."
+            {
+              echo "### Release merge guard"
+              echo ""
+              echo "- Event: \`closed\` (merged)"
+              echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+              echo "- Result: PASS"
+              echo ""
+              echo "$fence"
+              printf '%s\n' "$output"
+              echo "$fence"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$rc" -ne 1 ]; then
+            echo "Merge commit check errored (exit $rc) for #$PR_NUMBER." >&2
+            {
+              echo "### Release merge guard"
+              echo ""
+              echo "- Event: \`closed\` (merged)"
+              echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+              echo "- Result: ERROR (exit $rc), no comment posted"
+              echo ""
+              echo "$fence"
+              printf '%s\n' "$output"
+              echo "$fence"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          marker='<!-- release-merge-guard-failed -->'
+          comments=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" --jq '.[].body')
+          if printf '%s\n' "$comments" | grep -Fq "$marker"; then
+            echo "Failure comment already exists on #$PR_NUMBER; skipping."
+            comment_status="already present, skipped (no duplicate)"
+          else
+            body=$(printf '%s\n%s\n\n%s\n%s\n%s\n' "$marker" "**Release branch guard failed**: this PR was merged into \`$BASE_REF\` without a merge commit (squash or rebase merge). Release branches must keep their commit history." "$fence" "$output" "$fence")
+            url=$(gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$body" --jq '.html_url')
+            echo "Posted failure comment: $url"
+            comment_status="posted ($url)"
+          fi
+          {
+            echo "### Release merge guard"
+            echo ""
+            echo "- Event: \`closed\` (merged)"
+            echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+            echo "- Result: FAIL"
+            echo "- Failure comment: $comment_status"
+            echo ""
+            echo "$fence"
+            printf '%s\n' "$output"
+            echo "$fence"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Record closed-without-merge event
+        if: github.event.action == 'closed' && github.event.pull_request.merged == false
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          {
+            echo "### Release merge guard"
+            echo ""
+            echo "- Event: \`closed\` (not merged)"
+            echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
+            echo "- Result: skipped, nothing to check."
+          } >> "$GITHUB_STEP_SUMMARY"
