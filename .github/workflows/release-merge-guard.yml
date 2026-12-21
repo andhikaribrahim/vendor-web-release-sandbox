@@ -141,3 +141,10 @@ jobs:
             echo "- PR: #$PR_NUMBER -> \`$BASE_REF\`"
             echo "- Result: skipped, nothing to check."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Read back job summary
+        if: always()
+        run: |
+          if [ -f "$GITHUB_STEP_SUMMARY" ]; then
+            cat "$GITHUB_STEP_SUMMARY"
+          fi
