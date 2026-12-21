@@ -42,14 +42,15 @@ release_exists() {
 }
 
 write_release_summary() {
-  local repo="$1" tag="$2" result="$3" pkg_version="$4" json
+  local repo="$1" tag="$2" result="$3" pkg_version="$4" json latest_tag rlatest
   json=$(gh release view "$tag" -R "$repo" \
-    --json tagName,name,isLatest,isDraft,isPrerelease,targetCommitish,publishedAt,url,body) \
+    --json tagName,name,isDraft,isPrerelease,targetCommitish,publishedAt,url,body) \
     || die "could not read back release $tag"
-  local rtag rname rlatest rdraft rpre rtarget rpub rurl rbody
+  latest_tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name) \
+    || die "could not read back the latest release"
+  local rtag rname rdraft rpre rtarget rpub rurl rbody
   rtag=$(jq -r '.tagName // ""' <<<"$json")
   rname=$(jq -r '.name // ""' <<<"$json")
-  rlatest=$(jq -r '.isLatest' <<<"$json")
   rdraft=$(jq -r '.isDraft' <<<"$json")
   rpre=$(jq -r '.isPrerelease' <<<"$json")
   rtarget=$(jq -r '.targetCommitish // ""' <<<"$json")
@@ -59,7 +60,8 @@ write_release_summary() {
 
   [ "$rtag" = "$tag" ] || die "read-back returned tag '$rtag', expected '$tag'"
   [ "$rdraft" = "false" ] || die "read-back says release $tag is a draft"
-  [ "$rlatest" = "true" ] || die "read-back says release $tag is not the latest release"
+  [ "$latest_tag" = "$tag" ] || die "read-back says latest release is '$latest_tag', expected '$tag'"
+  rlatest="true"
 
   summary "## GitHub release $tag"
   summary ""

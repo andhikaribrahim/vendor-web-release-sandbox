@@ -1,0 +1,64 @@
+name: PR title guard
+
+# Guard every PR whose base is a feature or release branch: every base except
+# production (release PRs use "release: @user release vX.Y.Z") and dev
+# (integration branch). See .github/scripts/release/README.md.
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: Validate PR title
+    if: github.event.pull_request.base.ref != 'production' && github.event.pull_request.base.ref != 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check conventional PR title
+        id: check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if bash .github/scripts/release/pr-title.sh validate "$PR_TITLE"; then
+            echo "result=valid" >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            echo "result=invalid" >> "$GITHUB_OUTPUT"
+            exit "$rc"
+          fi
+
+      - name: Write job summary
+        if: always()
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          RESULT: ${{ steps.check.outputs.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## PR title guard"
+            echo ""
+            echo "- PR: #${PR_NUMBER} (\`${HEAD_REF}\` -> \`${BASE_REF}\`)"
+            echo "- Title: \`${PR_TITLE}\`"
+            echo "- Expected format: \`<type>[!]: @<user> <summary>\`"
+            echo "- Valid types: \`feat\`, \`fix\`, \`perf\`, \`refactor\`, \`revert\`, \`chore\`, \`docs\`, \`ci\`, \`test\`, \`style\`, \`build\`"
+            if [ "${RESULT}" = "valid" ]; then
+              echo "- Result: PASS (valid conventional title)"
+            else
+              echo "- Result: FAIL (missing or invalid conventional type)"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
